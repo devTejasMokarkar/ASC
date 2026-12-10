@@ -84,6 +84,20 @@ with tempfile.TemporaryDirectory() as temporary:
         button.confirm('Saved', 100)
         pump(app, .2)
         assert button.cget('text') == 'Save' and button.cget('width') == width
+        app.vars['pin'].set(False)
+        app.vars['name'].set('')
+        app.profile_value.set('Game')
+        app.select_profile()
+        assert app.vars['resolution'].get() == '1280x720'
+        assert app.vars['fps'].get() == '60' and app.vars['low_latency'].get()
+        assert not app.vars['pin'].get() and app.vars['name'].get() == ''
+        assert app.profile_value.get() == 'Game'
+        app.vars['fps'].set('30')
+        assert app.profile_value.get() == 'Custom'
+        app.vars['pin'].set(True)
+        app.profile_value.set('Watch')
+        app.select_profile()
+        assert not app.vars['low_latency'].get()
         app.vars['name'].set('ASC Smoke Test')
         app.save()
         assert Path(temporary, 'settings.json').exists()

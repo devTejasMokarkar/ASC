@@ -16,6 +16,7 @@ from .diagnostics import check_system
 from .widgets import SoftButton, Switch, blend
 from .usb import UsbAssistant, UsbState
 from .platforms import platform_name, setup_command, usb_setup_command
+from .profiles import PROFILES, find_profile, profile_for
 
 BG = '#f4f5f9'
 SURFACE = '#ffffff'
@@ -69,6 +70,10 @@ class App(tk.Tk):
         self.progress_value = 0.0
         self.connect_card = None
         self.feedback = tk.StringVar()
+        self.profile_value = tk.StringVar(value=profile_for(self.settings))
+        self.profile_description = tk.StringVar()
+        for key in ('resolution', 'fps', 'low_latency'):
+            self.vars[key].trace_add('write', self.update_profile_label)
         self.configure_styles()
         self.build_shell()
         self.show('Connect')
@@ -555,8 +560,44 @@ class App(tk.Tk):
         self.label(words, subtitle, 9, MUTED, wraplength=460, justify='left').pack(anchor='w', pady=(4, 0))
         Switch(row, self.vars[key], self.motion, row.cget('bg')).pack(side='right', padx=(18, 0))
 
+    def update_profile_label(self, *_):
+        # Matching reads only quality fields; unfinished edits to the name must
+        # not break a quality selector callback.
+        from types import SimpleNamespace
+        values = SimpleNamespace(**{key: self.vars[key].get() for key in ('resolution', 'fps', 'low_latency')})
+        name = profile_for(values)
+        self.profile_value.set(name)
+        detail = find_profile(name).description if name != 'Custom' else 'Custom quality settings. Actual frame rate and delay depend on your device and connection.'
+        self.profile_description.set(detail)
+
+    def select_profile(self, _=None):
+        name = self.profile_value.get()
+        if name == 'Custom':
+            self.update_profile_label()
+            return
+        # Keep all other in-progress edits unchanged, including a partially
+        # typed receiver name. Full validation happens when the user saves.
+        requested = find_profile(name)
+        for key in ('resolution', 'fps', 'low_latency'):
+            self.vars[key].set(getattr(requested, key))
+        self.update_profile_label()
+        self.toast('Preset selected. Save, then restart the receiver to apply it.')
+
     def preferences(self):
         self.heading('Make it yours.', 'A few useful choices. Changes apply the next time you start mirroring.')
+        presets = self.card(self.content)
+        presets.pack(fill='x', pady=(0, 14))
+        row = tk.Frame(presets, bg=SURFACE)
+        row.pack(fill='x', padx=20, pady=(16, 8))
+        self.label(row, 'Use it for', 10, bold=True).pack(side='left')
+        self.profile_picker = ttk.Combobox(row, textvariable=self.profile_value,
+                                          values=[p.name for p in PROFILES]+['Custom'],
+                                          state='readonly', width=15)
+        self.profile_picker.pack(side='right')
+        self.profile_picker.bind('<<ComboboxSelected>>', self.select_profile)
+        self.update_profile_label()
+        self.label(presets, textvariable=self.profile_description, size=9, color=MUTED,
+                   wraplength=660, justify='left').pack(anchor='w', padx=20, pady=(0, 16))
         panel = self.card(self.content)
         panel.pack(fill='x')
         self.label(panel, 'Receiver name', 10, bold=True).pack(anchor='w', padx=20, pady=(18, 6))

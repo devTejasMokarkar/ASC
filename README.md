@@ -94,3 +94,9 @@ python3 -m compileall -q asc
 ## Public release
 
 See [platform support](docs/PLATFORMS.md), [launch and search](docs/LAUNCH.md), [contributing](CONTRIBUTING.md), and [security reporting](SECURITY.md). Website source is in `site/`; its download page lists platform readiness explicitly.
+
+## Windows-first development
+
+The development source adds **Watch**, **Game**, and **Present** presets under Settings → Use it for. Save and restart the receiver to apply a preset. Game requests 720p/60 FPS with lower-delay playback; it does not guarantee 60 FPS, measured low latency, USB capture, or synchronized game sound. Custom quality edits are retained as Custom. Pairing, sound, name, and platform output preferences are preserved.
+
+The public 0.6.0 download remains a separate preview. See [Windows-first milestones](docs/WINDOWS_FIRST.md) and the [three free alternatives researched](docs/COMPETITIVE_RESEARCH.md). The development source is not a complete Windows installer or a DouWan-equivalent release.

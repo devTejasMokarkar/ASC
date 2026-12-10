@@ -17,6 +17,9 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m unittest discover -s tests -v
       - run: python -m compileall -q asc
+      - name: Windows desktop interface smoke test
+        if: runner.os == 'Windows' && matrix.python == '3.12'
+        run: python tests/gui_smoke.py
   linux-ui-and-package:
     runs-on: ubuntu-latest
     steps:

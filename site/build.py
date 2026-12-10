@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
 """Build the public, crawlable ASC website using only Python's standard library."""
 from pathlib import Path
-import os, json, html, shutil, hashlib, zipfile
+import ast, os, json, html, shutil, hashlib, zipfile
 from datetime import date
 ROOT=Path(__file__).resolve().parents[1]
 OUT=ROOT/'site'/'dist'
 URL=os.environ.get('ASC_SITE_URL','https://asc-screen-mirroring.wanderingfable4.chatgpt.site').rstrip('/')
 VERSION='0.6.0'
+# A release website must never relabel development code as an older release ZIP.
+tree=ast.parse((ROOT/'asc'/'__init__.py').read_text())
+source_version=next(ast.literal_eval(node.value) for node in tree.body
+                    if isinstance(node,ast.Assign) and any(isinstance(target,ast.Name) and target.id=='__version__' for target in node.targets))
+if source_version != VERSION:
+ raise SystemExit(f'Website release is {VERSION}, but source is {source_version}. Build from the matching release checkout; public downloads were not changed.')
 REPO='https://github.com/devTejasMokarkar/ASC'
 OUT.mkdir(parents=True,exist_ok=True)
 (OUT/'assets').mkdir(exist_ok=True)
