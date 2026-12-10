@@ -13,17 +13,18 @@ import webbrowser
 from . import __version__
 from .backend import Receiver, Settings, load_settings, save_settings
 from .diagnostics import check_system
-from .widgets import SoftButton, Switch
+from .widgets import SoftButton, Switch, blend
 from .usb import UsbAssistant, UsbState
+from .platforms import platform_name, setup_command, usb_setup_command
 
-BG = '#f5f7f8'
+BG = '#f4f5f9'
 SURFACE = '#ffffff'
-TEXT = '#1c2c33'
-MUTED = '#65747b'
-BORDER = '#e2e7e9'
-ACCENT = '#167660'
-SOFT = '#eaf4ef'
-INSTALL = 'sudo apt install uxplay gstreamer1.0-tools gstreamer1.0-libav gstreamer1.0-plugins-bad gstreamer1.0-plugins-good'
+TEXT = '#17223a'
+MUTED = '#6c7588'
+BORDER = '#e1e5ef'
+ACCENT = '#365cde'
+SOFT = '#edf1ff'
+INSTALL = setup_command()
 
 
 class App(tk.Tk):
@@ -33,7 +34,7 @@ class App(tk.Tk):
         except tk.TclError as exc:
             raise RuntimeError('No desktop display is available. Run ASC from your desktop terminal.') from exc
         self.title('ASC · Screen mirroring, simply')
-        self.geometry('1040x780')
+        self.geometry('1000x760')
         self.minsize(760, 600)
         self.configure(bg=BG)
         self.settings, warning = load_settings()
@@ -58,7 +59,15 @@ class App(tk.Tk):
         self.usb_state = UsbState('idle', 'Set up trust with a cable', 'Connect and unlock your iPhone to begin.')
         self.advanced_open = False
         self.toast_job = None
-        self.status = tk.StringVar(value='Not sharing')
+        self.status = tk.StringVar(value='Not connected')
+        self.transition_job = None
+        self.transition_offset = 0
+        self.outgoing_body = None
+        self.outgoing_window = None
+        self.has_shown_page = False
+        self.step_job = None
+        self.progress_value = 0.0
+        self.connect_card = None
         self.feedback = tk.StringVar()
         self.configure_styles()
         self.build_shell()
@@ -93,7 +102,7 @@ class App(tk.Tk):
 
     def button(self, parent, text, command, primary=False):
         return SoftButton(parent, text=text, command=command, motion=self.motion,
-                          base=ACCENT if primary else '#edf1f2', hover='#105d4c' if primary else '#e1e8ea',
+                          base=ACCENT if primary else '#eef0f6', hover='#2949be' if primary else '#e3e7f1',
                           fg='white' if primary else TEXT, activeforeground='white' if primary else TEXT,
                           font=('DejaVu Sans', 10, 'bold'))
 
@@ -101,11 +110,9 @@ class App(tk.Tk):
         return self.text_link(parent, text, command)
 
     def text_link(self, parent, text, command):
-        btn = tk.Button(parent, text=text, command=command, bg=parent.cget('bg'), fg=ACCENT,
-                        activebackground=SOFT, activeforeground=ACCENT, relief='flat', bd=0,
-                        highlightthickness=1, highlightbackground=parent.cget('bg'), highlightcolor=ACCENT,
-                        font=('DejaVu Sans', 10), cursor='hand2', padx=8, pady=6)
-        return btn
+        return SoftButton(parent, text=text, command=command, motion=self.motion,
+                          base=parent.cget('bg'), hover=SOFT, fg=ACCENT,
+                          font=('DejaVu Sans', 10), padx=9, pady=6)
 
     def mark(self, parent, size=36, bg=None):
         c = tk.Canvas(parent, width=size, height=size, bg=bg or parent.cget('bg'), highlightthickness=0)
@@ -114,7 +121,8 @@ class App(tk.Tk):
         for points in [(8, 25, 8, 9, 25, 9), (15, 31, 32, 31, 32, 15)]:
             c.create_line(*(p*u for p in points), fill=ACCENT, width=max(2, size/12),
                           capstyle='round', joinstyle='round')
-        c.create_oval(17*u, 17*u, 23*u, 23*u, fill=ACCENT, outline=ACCENT)
+        c.create_polygon(16*u, 18*u, 22*u, 16*u, 24*u, 22*u, 18*u, 24*u, fill=ACCENT, outline=ACCENT)
+        c.create_line(19*u, 22*u, 22*u, 19*u, fill='white', width=max(1, size/35), capstyle='round')
         return c
 
     def build_shell(self):
@@ -125,7 +133,7 @@ class App(tk.Tk):
         self.mark(brand, 35).pack(side='left', padx=(0, 7))
         self.label(brand, 'ASC', 20, bold=True).pack(side='left')
         for title in ['Connect', 'Preferences', 'Help']:
-            btn = self.text_link(header, title, lambda p=title: self.show(p))
+            btn = self.text_link(header, 'Settings' if title == 'Preferences' else title, lambda p=title: self.show(p))
             btn.pack(side='left', padx=(18 if title == 'Connect' else 4, 0), pady=18)
             self.nav[title] = btn
         self.label(header, 'Screen mirroring, simply.', 9, MUTED).pack(side='right', padx=28)
@@ -150,10 +158,16 @@ class App(tk.Tk):
         self.bind('<Button-5>', lambda e: self.wheel(e, 3))
 
     def layout_body(self, _=None):
-        width = min(1080, self.canvas.winfo_width())
+        available = self.canvas.winfo_width()
+        width = min(1440 if self.page == 'Connect' else 1080, available)
         self.canvas.itemconfigure(self.body_window, width=width)
-        self.canvas.coords(self.body_window, max(0, (self.canvas.winfo_width()-width)/2), 0)
-        self.canvas.configure(scrollregion=(0, 0, self.canvas.winfo_width(),
+        self.canvas.coords(self.body_window, max(0, (available-width)/2), self.transition_offset)
+        if self.page == 'Connect' and self.connection_method == 'wifi' and self.connect_card and self.connect_card.winfo_exists():
+            # Grow the working area on larger displays; keep laptop controls in reach.
+            height = max(350, min(540, self.canvas.winfo_height()-250))
+            if int(self.connect_card.cget('height')) != height:
+                self.connect_card.configure(height=height)
+        self.canvas.configure(scrollregion=(0, 0, available,
                                            max(self.body.winfo_reqheight(), self.canvas.winfo_height())))
 
     def update_scroll(self, first, last):
@@ -170,21 +184,81 @@ class App(tk.Tk):
         if self.body.winfo_height() > self.canvas.winfo_height():
             self.canvas.yview_scroll(units if units is not None else int(-event.delta/120), 'units')
 
-    def show(self, page):
+    def clear_outgoing(self):
+        if self.outgoing_window is not None:
+            self.canvas.delete(self.outgoing_window)
+        if self.outgoing_body is not None:
+            self.outgoing_body.destroy()
+        self.outgoing_window = self.outgoing_body = None
+
+    def show(self, page, animate=True, direction=None, preserve_scroll=False):
+        position = self.canvas.yview()[0] if preserve_scroll else 0
+        self.cancel_motion()
         if page != 'Connect' and self.usb_assistant:
             self.pause_usb()
         self.page = page
         self.feedback.set('')
+        self.connect_card = None
         for child in self.body.winfo_children():
             child.destroy()
+        selected = {'Pairing': 'Connect', 'Console': 'Help'}.get(page, page)
         for title, btn in self.nav.items():
-            btn.configure(fg=TEXT if title == page else MUTED,
-                          font=('DejaVu Sans', 10, 'bold' if title == page else 'normal'))
+            btn.configure(fg=TEXT if title == selected else MUTED,
+                          font=('DejaVu Sans', 10, 'bold' if title == selected else 'normal'))
+            btn.configure(width=106 if title != 'Help' else 72)
         self.content = tk.Frame(self.body, bg=BG)
-        self.content.pack(fill='x', padx=38, pady=(20, 16))
+        self.content.pack(fill='x', padx=32, pady=(22, 18))
         {'Connect': self.connect, 'Preferences': self.preferences, 'Help': self.help,
-         'Console': self.console}[page]()
-        self.canvas.yview_moveto(0)
+         'Pairing': self.pairing, 'Console': self.console}[page]()
+        self.canvas.yview_moveto(position)
+        if animate and self.has_shown_page and self.motion():
+            self.animate_page()
+        else:
+            self.layout_body()
+        self.has_shown_page = True
+
+    def cancel_motion(self):
+        for attr in ('transition_job', 'step_job'):
+            job = getattr(self, attr, None)
+            if job:
+                self.after_cancel(job)
+                setattr(self, attr, None)
+        self.transition_offset = 0
+        self.clear_outgoing()
+
+    def animate_page(self):
+        # Short vertical settle, independent of window width. No duplicated pages,
+        # giant horizontal travel, nested update loop, or animation while idle.
+        began = time.monotonic()
+        def frame():
+            self.transition_job = None
+            t = min(1, (time.monotonic()-began)/.14) if self.motion() else 1
+            self.transition_offset = round(6*(1-t)**3)
+            self.layout_body()
+            if t < 1:
+                self.transition_job = self.after(16, frame)
+        frame()
+
+    def pairing(self):
+        self.heading('Pairing code', 'Enter this code on your iPhone when it asks for an AirPlay code.')
+        panel = self.card(self.content)
+        panel.pack(fill='x')
+        code = self.receiver.pairing_pin if self.receiver.running else None
+        self.label(panel, 'YOUR CONNECTION CODE', 9, ACCENT, bold=True).pack(pady=(30, 8))
+        self.label(panel, code or '— — — —', 40, bold=True).pack(pady=10)
+        detail = 'Keep this code private. It changes when you start a new session.' if code else ('Pairing codes are off in Settings.' if self.receiver.running else 'Start mirroring to get a new code.')
+        self.label(panel, detail, 10, MUTED, wraplength=550).pack(pady=(4, 18))
+        self.copy_code_button = self.button(panel, 'Copy code', self.copy_code, True)
+        self.copy_code_button.pack(pady=(0, 26))
+        self.copy_code_button.configure(state='normal' if code else 'disabled')
+        self.link(self.content, 'Back', lambda: self.show('Connect')).pack(side='left', pady=16)
+        self.link(self.content, 'Connection log', lambda: self.show('Console')).pack(side='right', pady=16)
+
+    def copy_code(self):
+        if self.receiver.running and self.receiver.pairing_pin:
+            self.clipboard_clear()
+            self.clipboard_append(self.receiver.pairing_pin)
+            self.copy_code_button.confirm('Copied')
 
     def heading(self, title, subtitle):
         self.label(self.content, title, 20, bold=True).pack(anchor='w')
@@ -202,105 +276,181 @@ class App(tk.Tk):
             return False
 
     def connect(self):
-        self.heading('Let’s connect your screen.', 'Choose a connection guide. ASC takes care of the receiver.')
-        methods = tk.Frame(self.content, bg=BG)
-        methods.pack(fill='x', pady=(0, 16))
-        for key, title in [('wifi', 'Wi-Fi mirroring'), ('usb', 'USB trust setup')]:
-            button = self.button(methods, title, lambda method=key: self.choose_method(method),
-                                 primary=self.connection_method == key)
-            button.pack(side='left', padx=(0, 9))
+        top = tk.Frame(self.content, bg=BG)
+        top.pack(fill='x', pady=(0, 20))
+        title = tk.Frame(top, bg=BG)
+        title.pack(side='left')
+        self.label(title, 'Connect your iPhone', 20, bold=True).pack(anchor='w')
+        self.label(title, 'Follow the steps below to share your screen.', 10, MUTED).pack(anchor='w', pady=(5, 0))
+        methods = tk.Frame(top, bg=BG)
+        methods.pack(side='right', anchor='center')
+        for key, name in [('wifi', 'Wi-Fi'), ('usb', 'USB setup')]:
+            self.button(methods, name, lambda method=key: self.choose_method(method),
+                        primary=self.connection_method == key).pack(side='left', padx=(5, 0))
         if self.connection_method == 'usb':
             self.usb_guide()
             return
-        active = self.receiver.process is not None
-        found = self.engine_available()
-        card = self.card(self.content)
+        card = self.connect_card = self.card(self.content)
+        card.configure(height=350)
         card.pack(fill='x')
-        summary = tk.Frame(card, bg=SURFACE)
-        summary.pack(fill='x', padx=24, pady=(17, 12))
-        self.label(summary, 'WI-FI MIRRORING', 9, ACCENT, bold=True).pack(side='left')
-        badge = 'Stopping' if self.receiver.stopping else 'Receiver ready' if active else 'Ready to start' if found else 'Setup needed'
-        self.label(summary, badge, 9, MUTED).pack(side='right')
-        stage = min(self.guide_step, 2) if active else 0
-        if self.receiver.stopping:
-            title, detail, action = 'Finishing your session', 'Closing the receiver safely.', 'Stopping…'
-        elif self.error:
-            title, detail, action = 'Let’s fix the connection', self.error, 'Check setup'
-        elif not found and not active:
-            title, detail, action = 'Get ASC ready', 'Install the mirroring component once, then come back here.', 'Set up mirroring'
-        elif not active:
-            title, detail, action = 'Start on the same Wi-Fi', 'Connect your phone and this computer to the same local network.', 'Start & guide me'
-        else:
-            steps = [
-                ('Open Control Center', 'On an iPhone with Face ID, swipe down from the top-right corner. On an iPhone with a Home button, swipe up from the bottom.', 'Next: Screen Mirroring'),
-                ('Tap Screen Mirroring', 'Look for the two overlapping rectangles in Control Center.', 'Next: Choose ASC'),
-                ('Choose your receiver', f'Select “{self.active_name}”. If asked for a code, open Pairing PIN below. Video will open in a separate window.', 'Show pairing PIN'),
-            ]
-            title, detail, action = steps[stage]
-        visual = tk.Frame(card, bg=SURFACE)
-        visual.pack(fill='x', padx=24)
-        self.phone_preview(visual, stage if active else -1).pack(side='left', padx=(4, 28), pady=(2, 12))
-        words = tk.Frame(visual, bg=SURFACE)
-        words.pack(side='left', fill='both', expand=True, pady=(14, 8))
-        self.label(words, f'STEP {stage+2} OF 4' if active else 'STEP 1 OF 4', 9, ACCENT, bold=True).pack(anchor='w')
-        self.label(words, title, 17, bold=True, wraplength=480, justify='left').pack(anchor='w', pady=(8, 8))
-        self.label(words, detail, 10, MUTED, wraplength=470, justify='left').pack(anchor='w')
-        visual.bind('<Configure>', lambda event: [child.configure(wraplength=max(200, event.width-175))
-                    for child in words.winfo_children() if isinstance(child, tk.Label)])
-        self.start_button = self.button(words, action, self.home_action, primary=True)
-        self.start_button.pack(anchor='w', pady=(17, 4))
-        self.start_button.configure(state='disabled' if self.receiver.stopping else 'normal')
-        if active:
-            actions = tk.Frame(words, bg=SURFACE)
-            actions.pack(anchor='w')
-            if stage > 0:
-                self.link(actions, 'Back', lambda: self.move_guide(-1)).pack(side='left')
-            self.link(actions, 'Stop receiver', self.toggle).pack(side='left')
-        bottom = tk.Frame(card, bg=SURFACE)
-        bottom.pack(fill='x', padx=24, pady=(4, 12))
-        tk.Frame(bottom, bg=BORDER, height=1).pack(fill='x', pady=(0, 10))
-        self.label(bottom, 'Receiver', 9, MUTED).pack(side='left')
-        self.label(bottom, self.active_name if active else self.vars['name'].get(), 10, bold=True).pack(side='left', padx=10)
-        self.link(bottom, 'Change', lambda: self.show('Preferences')).pack(side='right')
-        progress = tk.Frame(self.content, bg=BG)
-        progress.pack(fill='x', pady=(18, 6))
-        current = stage+1 if active else 0
-        for i, title in enumerate(['Same Wi-Fi', 'Control Center', 'Screen Mirroring', 'Choose ASC']):
-            progress.columnconfigure(i, weight=1, uniform='progress')
-            cell = tk.Frame(progress, bg=BG)
+        card.pack_propagate(False)
+        # A stable split surface: only the illustration and instruction text change.
+        self.preview = tk.Canvas(card, bg='#14203b', highlightthickness=0)
+        self.preview.place(relx=.60, rely=0, relwidth=.40, relheight=1)
+        self.preview.bind('<Configure>', lambda _: self.draw_phone())
+        words = tk.Frame(card, bg=SURFACE)
+        words.place(relx=0, rely=0, relwidth=.60, relheight=1)
+        identity = tk.Frame(words, bg=SURFACE)
+        identity.pack(side='bottom', fill='x', padx=26, pady=(0, 20))
+        tk.Frame(identity, height=1, bg=BORDER).pack(fill='x', pady=(0, 14))
+        self.label(identity, 'Receiver', 9, MUTED).pack(side='left')
+        self.label(identity, self.active_name if self.receiver.process else self.vars['name'].get(), 10, bold=True).pack(side='left', padx=10)
+        self.link(identity, 'Change', lambda: self.show('Preferences')).pack(side='right')
+        instruction_area = tk.Frame(words, bg=SURFACE)
+        instruction_area.pack(fill='both', expand=True, padx=26, pady=(16, 8))
+        instruction = tk.Frame(instruction_area, bg=SURFACE)
+        instruction.place(relx=0, rely=.5, anchor='w', relwidth=1, height=260)
+        self.stage_badge = self.label(instruction, '', 9, ACCENT, bold=True)
+        self.stage_badge.pack(anchor='w')
+        self.stage_title = self.label(instruction, '', 19, bold=True, justify='left', height=2)
+        self.stage_title.pack(anchor='w', fill='x', pady=(12, 6))
+        self.stage_detail = self.label(instruction, '', 10, MUTED, justify='left', height=3)
+        self.stage_detail.pack(anchor='w', fill='x')
+        instruction.bind('<Configure>', lambda e: [label.configure(wraplength=max(160, e.width)) for label in (self.stage_title, self.stage_detail)])
+        actions = tk.Frame(instruction, bg=SURFACE)
+        actions.pack(anchor='w', pady=(18, 0))
+        self.start_button = self.button(actions, 'Start', self.home_action, primary=True)
+        self.start_button.configure(width=150)
+        self.start_button.pack(side='left', padx=(0, 8))
+        self.back_button = self.link(actions, 'Back', lambda: self.move_guide(-1))
+        self.back_button.pack(side='left')
+        self.stop_button = self.link(actions, 'Stop', self.toggle)
+        self.stop_button.pack(side='left')
+        guide = tk.Frame(self.content, bg=BG)
+        guide.pack(fill='x', pady=(20, 0))
+        self.step_labels = []
+        for i, name in enumerate(['Same Wi-Fi', 'Control Center', 'Screen Mirroring', 'Choose ASC']):
+            guide.columnconfigure(i, weight=1, uniform='guide')
+            cell = tk.Frame(guide, bg=BG)
             cell.grid(row=0, column=i, sticky='ew', padx=(0, 12))
-            self.label(cell, f'{i+1}  {title}', 9, ACCENT if i <= current else MUTED,
-                       bold=i == current).pack(anchor='w')
-            tk.Frame(cell, height=3, bg=ACCENT if i <= current else BORDER).pack(fill='x', pady=(8, 0))
-        self.label(self.content, 'The guide tracks your steps; it cannot verify a live stream.', 9, MUTED).pack(anchor='w', pady=(10, 0))
-        self.link(self.content, 'Can’t see ASC on your phone?', lambda: self.show('Help')).pack(anchor='w', pady=(6, 0))
+            label = self.label(cell, f'{i+1:02d}   {name}', 9)
+            label.pack(anchor='w')
+            self.step_labels.append(label)
+        self.progress = tk.Canvas(self.content, bg=BORDER, height=3, highlightthickness=0)
+        self.progress.pack(fill='x', pady=(14, 0))
+        self.progress.bind('<Configure>', lambda _: self.draw_progress())
+        foot = tk.Frame(self.content, bg=BG)
+        foot.pack(fill='x', pady=(12, 0))
+        self.label(foot, 'Your screen opens in a separate window.', 9, MUTED).pack(side='left')
+        self.link(foot, 'Need help?', lambda: self.show('Help')).pack(side='right')
+        self.refresh_step(animate=False)
 
-    def phone_preview(self, parent, step):
-        canvas = tk.Canvas(parent, width=132, height=198, bg=SURFACE, highlightthickness=0)
-        canvas.create_rectangle(19, 3, 115, 191, fill='#f0f4f5', outline='#b8c7ca', width=2)
-        canvas.create_line(53, 13, 80, 13, fill='#b8c7ca', width=3, capstyle='round')
-        if step == -1:
-            canvas.create_arc(43, 68, 93, 112, start=25, extent=130, style='arc', outline=ACCENT, width=3)
-            canvas.create_arc(52, 80, 84, 112, start=25, extent=130, style='arc', outline=ACCENT, width=3)
-            canvas.create_oval(65, 107, 71, 113, fill=ACCENT, outline=ACCENT)
+    def connection_copy(self):
+        active = self.receiver.process is not None
+        stage = min(self.guide_step, 2) if active else -1
+        if self.receiver.stopping:
+            return stage, 'FINISHING', 'Wrapping up…', 'Your connection is closing safely.', 'Stopping…'
+        if self.error:
+            return stage, 'CONNECTION HELP', 'Let’s reconnect.', self.error, 'Get help'
+        if not active:
+            if not self.engine_available():
+                return -1, 'GET STARTED', 'One quick setup.', 'Set up the mirroring component once, then you’re ready to share.', 'Set up'
+            return -1, 'STEP 1 OF 4', 'Ready when you are.', 'Connect your iPhone and this computer to the same Wi-Fi, then select Start.', 'Start'
+        title, detail, action = [
+            ('Open Control Center.', 'Swipe down from the top-right corner. On an iPhone with a Home button, swipe up from the bottom.', 'Next'),
+            ('Tap Screen Mirroring.', 'Tap the two overlapping rectangles in Control Center.', 'Next'),
+            ('Select your receiver.', f'Choose “{self.active_name}” on your iPhone. If asked for an AirPlay code, select Show code.', 'Show code'),
+        ][stage]
+        return stage, f'STEP {stage+2} OF 4', title, detail, action
+
+    def refresh_step(self, animate=True):
+        if self.step_job:
+            self.after_cancel(self.step_job)
+            self.step_job = None
+        stage, badge, title, detail, action = self.connection_copy()
+        self.stage_badge.configure(text=badge)
+        self.stage_title.configure(text=title)
+        self.stage_detail.configure(text=detail)
+        self.start_button.configure(text=action, state='disabled' if self.receiver.stopping else 'normal')
+        self.start_button.configure(width=150)
+        self.back_button.configure(state='normal' if stage > 0 and not self.receiver.stopping else 'disabled')
+        self.stop_button.configure(state='normal' if stage >= 0 and not self.receiver.stopping else 'disabled')
+        if stage < 0:
+            self.back_button.pack_forget()
+            self.stop_button.pack_forget()
         else:
-            for x, y in [(30, 41), (73, 41), (30, 84), (73, 84)]:
-                canvas.create_rectangle(x, y, x+31, y+31, fill='#e2eae9', outline='')
-            canvas.create_rectangle(36, 91, 54, 104, outline=ACCENT, width=2)
-            canvas.create_rectangle(41, 96, 59, 109, outline=ACCENT, width=2)
-            if step == 0:
-                canvas.create_line(106, 25, 85, 57, arrow='last', fill=ACCENT, width=3)
-            elif step == 1:
-                canvas.create_rectangle(26, 80, 66, 119, outline=ACCENT, width=2)
+            self.back_button.pack(side='left')
+            self.stop_button.pack(side='left')
+        target = (stage+2)/4 if stage >= 0 else .25
+        for i, label in enumerate(self.step_labels):
+            label.configure(fg=ACCENT if i <= stage+1 else MUTED)
+        self.draw_phone()
+        start, began = self.progress_value, time.monotonic()
+        moving = animate and self.motion()
+        def frame():
+            self.step_job = None
+            t = min(1, (time.monotonic()-began)/.16) if moving and self.motion() else 1
+            eased = 1-(1-t)**3
+            self.progress_value = start+(target-start)*eased
+            # Fade only the two changing lines; surrounding layout never moves.
+            self.stage_title.configure(fg=blend(SURFACE, TEXT, .65+.35*eased))
+            self.stage_detail.configure(fg=blend(SURFACE, MUTED, .65+.35*eased))
+            self.draw_progress()
+            if t < 1:
+                self.step_job = self.after(16, frame)
+        frame()
+
+    def draw_progress(self):
+        if hasattr(self, 'progress') and self.progress.winfo_exists():
+            self.progress.delete('all')
+            self.progress.create_rectangle(0, 0, self.progress.winfo_width()*self.progress_value, 3, fill=ACCENT, outline='')
+
+    def draw_phone(self):
+        c = self.preview
+        if not c.winfo_exists():
+            return
+        c.delete('all')
+        w, h = c.winfo_width(), c.winfo_height()
+        scale = min(w/340, h/410)
+        ox, oy = (w-340*scale)/2, (h-410*scale)/2
+        def xy(*values):
+            return [v*scale+(ox if i%2 == 0 else oy) for i,v in enumerate(values)]
+        def rect(x,y,right,bottom,r,fill,outline=''):
+            c.create_polygon(*xy(x+r,y,right-r,y,right,y,right,y+r,right,bottom-r,right,bottom,right-r,bottom,x+r,bottom,x,bottom,x,bottom-r,x,y+r,x,y), smooth=True, splinesteps=24, fill=fill, outline=outline, width=1)
+        def text(x,y,value,size=10,fill='white',bold=False):
+            c.create_text(*xy(x,y),text=value,fill=fill,font=('DejaVu Sans',max(7,round(size*scale)),'bold' if bold else 'normal'))
+        c.create_oval(*xy(-10,40,350,400),outline='#293b61')
+        c.create_oval(*xy(25,75,315,365),outline='#293b61')
+        rect(96,44,244,344,24,'#080e1c','#5a6f9b')
+        rect(103,52,237,336,18,'#354fbb')
+        for i in range(220):
+            c.create_line(*xy(105,75+i,235,75+i),fill=blend('#4669df','#8778d8',i/219),width=max(1,scale*1.5))
+        rect(145,58,195,71,7,'#080e1c')
+        stage = self.guide_step if self.receiver.process else -1
+        if stage < 0:
+            text(170,121,'9:41',29,bold=True)
+            text(170,148,'Ready to share',9)
+            for x in (116,153,190):
+                rect(x,249,x+30,279,7,'#c4d2ff')
+        else:
+            for x,y in ((117,105),(174,105),(117,165),(174,165)):
+                rect(x,y,x+47,y+45,10,'#c4d2ff')
+            c.create_rectangle(*xy(128,178,148,193),outline='#28408f',width=2)
+            c.create_rectangle(*xy(134,184,154,199),outline='#28408f',width=2)
+            if stage == 0:
+                c.create_line(*xy(220,85,197,121),fill='white',width=3,arrow='last')
+            elif stage == 1:
+                rect(113,161,168,214,12,'','#ffffff')
             else:
-                canvas.create_rectangle(28, 128, 106, 166, fill=SURFACE, outline=BORDER)
-                canvas.create_text(67, 147, text=self.active_name[:10], fill=ACCENT, font=('DejaVu Sans', 10, 'bold'))
-        canvas.create_line(53, 181, 80, 181, fill='#b8c7ca', width=3, capstyle='round')
-        return canvas
+                rect(113,237,227,292,10,'#f1f4ff')
+                text(170,256,self.active_name[:12],11,'#28408f',True)
+                text(170,277,'Tap to connect',8,'#596b9a')
+        c.create_line(*xy(148,324,192,324),fill='white',width=3,capstyle='round')
+        text(170,378,'iPhone & iPad',10,'#c3d0f0')
 
     def move_guide(self, delta):
         self.guide_step = max(0, min(2, self.guide_step+delta))
-        self.show('Connect')
+        self.refresh_step()
 
     def choose_method(self, method):
         if method != self.connection_method and self.usb_assistant:
@@ -315,7 +465,7 @@ class App(tk.Tk):
             if self.guide_step < 2:
                 self.move_guide(1)
             else:
-                self.show('Console')
+                self.show('Pairing')
         elif self.error or not self.engine_available():
             self.show('Help')
             self.run_checks()
@@ -333,15 +483,15 @@ class App(tk.Tk):
         actions = tk.Frame(panel, bg=SURFACE)
         actions.pack(anchor='w', padx=22, pady=(0, 15))
         if self.usb_assistant is None:
-            self.button(actions, 'Detect iPhone & request trust', self.begin_usb, True).pack(side='left')
+            self.button(actions, 'Find iPhone', self.begin_usb, True).pack(side='left')
         elif self.usb_state.code in ('denied', 'waiting', 'failed'):
             self.button(actions, 'Try again', self.retry_usb, True).pack(side='left')
         if self.usb_assistant:
-            self.link(actions, 'Stop checking', self.stop_usb).pack(side='left', padx=8)
+            self.link(actions, 'Stop search', self.stop_usb).pack(side='left', padx=8)
         if self.usb_state.code == 'unavailable':
             self.link(panel, 'Copy USB install command', self.copy_usb_install).pack(anchor='w', padx=17, pady=(0, 10))
         if self.usb_state.code == 'paired':
-            self.button(panel, 'Continue with Wi-Fi mirroring', self.continue_wifi, True).pack(anchor='w', padx=24, pady=(0, 16))
+            self.button(panel, 'Use Wi-Fi', self.continue_wifi, True).pack(anchor='w', padx=24, pady=(0, 16))
         tk.Frame(panel, bg=BORDER, height=1).pack(fill='x', padx=24)
         self.label(panel, 'Cable trust does not enable USB video in this release.\nYou must approve Trust on the phone. Mirroring uses Wi-Fi and iOS Screen Mirroring.',
                    9, MUTED, wraplength=650, justify='left').pack(anchor='w', padx=24, pady=16)
@@ -384,7 +534,7 @@ class App(tk.Tk):
 
     def copy_usb_install(self):
         self.clipboard_clear()
-        self.clipboard_append('sudo apt install libimobiledevice-utils usbmuxd')
+        self.clipboard_append(usb_setup_command())
         self.toast('USB install command copied')
 
     def prepare_on_launch(self):
@@ -413,11 +563,11 @@ class App(tk.Tk):
         self.entry(panel, 'name').pack(fill='x', padx=20, ipady=7)
         self.label(panel, 'This appears in your device’s Screen Mirroring list.', 9, MUTED).pack(anchor='w', padx=20, pady=(6, 15))
         tk.Frame(panel, bg=BORDER, height=1).pack(fill='x', padx=20)
-        self.switch_row(panel, 'Device audio', 'Play your device’s sound through this computer.', 'audio')
-        self.switch_row(panel, 'Pairing PIN', 'Ask new devices for the PIN shown in session details.', 'pin')
-        self.switch_row(panel, 'Prepare receiver automatically', 'On launch or after USB trust. Choose ASC on your phone to mirror.', 'auto_prepare')
+        self.switch_row(panel, 'Sound', 'Play your device’s sound through this computer.', 'audio')
+        self.switch_row(panel, 'Pairing code', 'Ask new devices for the code shown in ASC.', 'pin')
+        self.switch_row(panel, 'Start automatically', 'On launch or after USB trust. Choose ASC on your phone to mirror.', 'auto_prepare')
         self.switch_row(panel, 'Reduce motion', 'Use instant transitions for buttons and switches.', 'reduced_motion')
-        self.link(self.content, ('Hide advanced options' if self.advanced_open else 'Advanced options'), self.toggle_advanced).pack(anchor='w', pady=(12, 8))
+        self.link(self.content, ('Hide extra settings' if self.advanced_open else 'More settings'), self.toggle_advanced).pack(anchor='w', pady=(12, 8))
         if self.advanced_open:
             advanced = self.card(self.content)
             advanced.pack(fill='x')
@@ -429,15 +579,17 @@ class App(tk.Tk):
                 field.pack(side='left', padx=(0, 25))
                 self.label(field, label, 9, MUTED).pack(anchor='w', pady=(0, 6))
                 ttk.Combobox(field, textvariable=self.vars[key], values=values, state='readonly', width=15).pack()
+            self.switch_row(advanced, 'Compatibility video', 'Use software decoding and a video output for your operating system.', 'compatibility_video')
             self.switch_row(advanced, 'Lower video latency', 'May affect audio and video synchronization.', 'low_latency')
             self.label(advanced, 'Mirroring component location (optional)', 10, bold=True).pack(anchor='w', padx=20, pady=(8, 7))
             self.entry(advanced, 'engine').pack(fill='x', padx=20, ipady=7)
-            self.link(advanced, 'Choose executable…', self.browse).pack(anchor='w', padx=14, pady=(5, 13))
-        self.button(self.content, 'Save preferences', self.save, primary=True).pack(anchor='w', pady=(12, 0))
+            self.link(advanced, 'Choose file', self.browse).pack(anchor='w', padx=14, pady=(5, 13))
+        self.save_button = self.button(self.content, 'Save', self.save, primary=True)
+        self.save_button.pack(anchor='w', pady=(12, 0))
 
     def toggle_advanced(self):
         self.advanced_open = not self.advanced_open
-        self.show('Preferences')
+        self.show('Preferences', animate=False, preserve_scroll=True)
 
     def snapshot(self):
         settings = Settings(**{key: value.get() for key, value in self.vars.items()})
@@ -449,7 +601,9 @@ class App(tk.Tk):
             self.settings = self.snapshot()
             save_settings(self.settings)
             self.log('Preferences saved. They apply to the next session.')
-            self.toast('Preferences saved')
+            self.toast('Settings saved')
+            if self.page == 'Preferences':
+                self.save_button.confirm('Saved')
         except (OSError, ValueError) as exc:
             messagebox.showerror('Could not save preferences', str(exc), parent=self)
 
@@ -488,7 +642,7 @@ class App(tk.Tk):
         self.label(panel, 'These checks cannot confirm Wi-Fi discovery or a live video stream.', 9,
                    MUTED, wraplength=620, justify='left').pack(anchor='w', padx=20, pady=(8, 16))
         self.label(self.content, 'Advanced setup / source builds', 11, bold=True).pack(anchor='w', pady=(21, 9))
-        self.label(self.content, 'The ASC installer handles these components. Use this command only for a source build or repair.',
+        self.label(self.content, 'The Linux .deb installs its required packages. Windows and macOS source previews need UxPlay set up separately.',
                    9, MUTED, wraplength=650, justify='left').pack(anchor='w')
         command = tk.Text(self.content, height=3, bg='#eaf0f2', fg=TEXT, relief='flat',
                           font=('DejaVu Sans Mono', 9), wrap='word', padx=12, pady=12)
@@ -497,11 +651,11 @@ class App(tk.Tk):
         command.pack(fill='x', pady=(9, 4))
         actions = tk.Frame(self.content, bg=BG)
         actions.pack(fill='x')
-        self.link(actions, 'Copy install command', self.copy_install).pack(side='left')
-        self.link(actions, 'Session details', lambda: self.show('Console')).pack(side='left', padx=10)
+        self.link(actions, 'Copy command', self.copy_install).pack(side='left')
+        self.link(actions, 'Connection log', lambda: self.show('Console')).pack(side='left', padx=10)
         self.link(actions, 'More help ↗', lambda: webbrowser.open('https://github.com/FDH2/UxPlay#readme')).pack(side='left')
         self.label(self.content, 'About ASC', 11, bold=True).pack(anchor='w', pady=(24, 8))
-        self.label(self.content, f'ASC {__version__} · Free software under the GNU GPLv3 license.\nNo account, ads, subscriptions, or app telemetry. Mirroring stays on your local network.\nFor iPhone and iPad. Linux preview; Windows and macOS are not yet verified.\nScreen and audio only; remote touch control is not included.',
+        self.label(self.content, f'ASC {__version__} · Free software under the GNU GPLv3 license.\nNo account, ads, subscriptions, or app telemetry. Mirroring stays on your local network.\nFor iPhone and iPad. Linux preview; Windows and macOS source support is experimental.\nScreen and audio only; remote touch control is not included.',
                    9, MUTED, wraplength=650, justify='left').pack(anchor='w')
 
     def copy_install(self):
@@ -537,7 +691,7 @@ class App(tk.Tk):
             self.receiver.stop()
             self.status.set('Stopping receiver…')
             if self.page == 'Connect' and self.connection_method == 'wifi':
-                self.start_button.configure(text='Stopping…', state='disabled')
+                self.refresh_step()
             return
         try:
             settings = self.snapshot()
@@ -546,23 +700,23 @@ class App(tk.Tk):
             self.guide_step = 0
             self.error = ''
             self.log(f'Receiver started as “{self.active_name}”. Select it in Screen Mirroring.')
-            self.status.set('Receiver running')
-            if self.page == 'Connect':
-                self.show('Connect')
+            self.status.set('Waiting for device')
+            if self.page == 'Connect' and self.connection_method == 'wifi':
+                self.refresh_step()
         except (OSError, ValueError, RuntimeError) as exc:
             self.error = str(exc)
             self.status.set('Setup needs attention')
             self.log(str(exc))
-            if self.page == 'Connect':
-                self.show('Connect')
+            if self.page == 'Connect' and self.connection_method == 'wifi':
+                self.refresh_step()
 
     def console(self):
-        self.heading('Session details', 'Pairing PINs and messages from the mirroring component appear here.')
+        self.heading('Connection log', 'Pairing codes and messages from the mirroring component appear here.')
         controls = tk.Frame(self.content, bg=BG)
         controls.pack(fill='x', pady=(0, 12))
-        self.button(controls, 'Export log', self.export).pack(side='left')
+        self.button(controls, 'Save log', self.export).pack(side='left')
         self.link(controls, 'Clear', self.clear_log).pack(side='left', padx=10)
-        self.link(controls, 'Back to Connect', lambda: self.show('Connect')).pack(side='right')
+        self.link(controls, 'Back', lambda: self.show('Connect')).pack(side='right')
         panel = self.card(self.content)
         panel.pack(fill='x')
         self.log_widget = tk.Text(panel, bg=SURFACE, fg=TEXT, relief='flat', height=18,
@@ -610,16 +764,23 @@ class App(tk.Tk):
                 break
             if kind == 'log':
                 self.log(value)
+                if 'Begin streaming to GStreamer video pipeline' in value:
+                    self.status.set('Video received')
+                elif 'connection request from' in value.lower():
+                    self.status.set('Device connected')
             elif kind == 'status':
                 self.status.set(value)
             elif kind == 'exit':
                 stopped = self.receiver.stopping
                 self.receiver.acknowledge_exit()
-                self.status.set('Not sharing')
+                self.status.set('Not connected')
                 self.error = '' if stopped or value == 0 else 'The receiver stopped unexpectedly. Run a check or view session details.'
                 self.log(f'Receiver exited with code {value}.')
-                if self.page == 'Connect' and not self.closing:
-                    self.show('Connect')
+                if self.page in ('Connect', 'Pairing') and not self.closing:
+                    if self.page == 'Connect' and self.connection_method == 'wifi':
+                        self.refresh_step()
+                    else:
+                        self.show(self.page, animate=False)
         try:
             kind, result = self.diagnostic_events.get_nowait()
             self.checking = False
@@ -629,12 +790,12 @@ class App(tk.Tk):
                     self.error = ''
                 if self.page == 'Help':
                     position = self.canvas.yview()[0]
-                    self.show('Help')
+                    self.show('Help', animate=False)
                     self.update_idletasks()
                     self.canvas.yview_moveto(position)
             else:
                 if self.page == 'Help':
-                    self.show('Help')
+                    self.show('Help', animate=False)
                 self.toast(f'Check failed: {result}')
         except queue.Empty:
             pass
@@ -655,7 +816,7 @@ class App(tk.Tk):
                         and self.receiver.process is None and self.engine_available()):
                     self.toggle()
                 if changed and self.page == 'Connect' and self.connection_method == 'usb':
-                    self.show('Connect')
+                    self.show('Connect', animate=False)
         except queue.Empty:
             pass
         if (self.usb_assistant and not self.usb_busy and not self.closing
@@ -674,6 +835,7 @@ class App(tk.Tk):
 
     def close(self):
         self.closing = True
+        self.cancel_motion()
         self.pause_usb()
         if self.receiver.process is not None:
             self.receiver.stop()

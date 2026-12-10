@@ -40,23 +40,23 @@ with tempfile.TemporaryDirectory() as temporary:
             app.geometry(size)
             for page in ['Connect', 'Preferences', 'Help', 'Console']:
                 app.show(page)
-                pump(app, .08)
+                pump(app, .3)
                 assert app.content.winfo_width() <= app.canvas.winfo_width()
-                assert app.body.winfo_width() <= 1080, 'Content stretches too far'
+                assert app.body.winfo_width() <= (1440 if page == 'Connect' else 1080), 'Content stretches too far'
                 if page == 'Connect':
                     if size == '1040x780':
                         assert app.body.winfo_reqheight() <= app.canvas.winfo_height(), 'Default home needs scrolling'
                     assert app.start_button.winfo_rooty() + app.start_button.winfo_height() <= app.canvas.winfo_rooty() + app.canvas.winfo_height(), 'Primary action is not visible'
             app.advanced_open = True
             app.show('Preferences')
-            pump(app, .1)
+            pump(app, .3)
             assert app.canvas.bbox('all')[3] >= app.content.winfo_reqheight()
             app.canvas.yview_moveto(1)
-            pump(app, .08)
-            save = [w for w in descend(app.content) if isinstance(w, SoftButton) and w.cget('text') == 'Save preferences'][0]
+            pump(app, .3)
+            save = [w for w in descend(app.content) if isinstance(w, SoftButton) and w.cget('text') == 'Save'][0]
             assert save.winfo_rooty() + save.winfo_height() <= app.canvas.winfo_rooty() + app.canvas.winfo_height() + 2
         switches = [w for w in descend(app.content) if isinstance(w, Switch)]
-        assert len(switches) == 5
+        assert len(switches) == 6
         first = switches[0]
         first.toggle()
         pump(app)
@@ -68,6 +68,22 @@ with tempfile.TemporaryDirectory() as temporary:
         first.event_generate('<Enter>')
         app.show('Connect')  # destroying controls during animation must be safe
         pump(app)
+        app.vars['reduced_motion'].set(False)
+        for page in ['Help', 'Preferences', 'Connect', 'Pairing', 'Connect']:
+            app.show(page)
+            pump(app, .025)
+        pump(app, .35)
+        assert app.outgoing_body is None and app.transition_job is None
+        assert app.transition_offset == 0
+        assert len([w for w in app.canvas.winfo_children() if w.winfo_class() == 'Frame']) == 1
+        app.show('Preferences')
+        pump(app, .3)
+        button = app.save_button
+        width = button.cget('width')
+        button.confirm('Saved', 100)
+        button.confirm('Saved', 100)
+        pump(app, .2)
+        assert button.cget('text') == 'Save' and button.cget('width') == width
         app.vars['name'].set('ASC Smoke Test')
         app.save()
         assert Path(temporary, 'settings.json').exists()
@@ -79,20 +95,54 @@ with tempfile.TemporaryDirectory() as temporary:
         with patch.object(Settings, 'command', return_value=[sys.executable, '-u', '-c',
                  'import time; print("test receiver ready"); time.sleep(30)']):
             app.show('Connect')
+            app.vars['reduced_motion'].set(False)
+            for delta in (1, -1, 1, -1):
+                app.move_guide(delta)
+                pump(app, .02)
+            pump(app, .25)
+            assert app.step_job is None
+            assert app.stage_title.cget('fg') == '#17223a'
+            app.vars['reduced_motion'].set(True)
+            app.move_guide(-1)
+            assert app.step_job is None
             app.toggle()
             pump(app, 2, lambda: any('test receiver ready' in s for s in app.log_lines))
-            assert app.status.get() == 'Receiver running'
-            assert app.start_button.cget('text') == 'Next: Screen Mirroring'
+            assert app.status.get() == 'Waiting for device'
+            assert app.start_button.cget('text') == 'Next'
+            card = app.connect_card
+            preview = app.preview
+            button = app.start_button
             app.home_action()
+            assert app.connect_card is card and app.preview is preview and app.start_button is button
             assert app.guide_step == 1
+            app.vars['reduced_motion'].set(False)
+            original_position = (button.winfo_rootx(), button.winfo_rooty())
+            app.home_action()
+            pump(app, .22)
+            assert app.step_job is None
+            assert original_position == (button.winfo_rootx(), button.winfo_rooty())
+            app.move_guide(-1)
             app.home_action()
             assert app.guide_step == 2
             app.home_action()
-            assert app.page == 'Console'
+            assert app.page == 'Pairing'
+            app.copy_code()
+            assert app.clipboard_get() == app.receiver.pairing_pin
+            assert app.copy_code_button.cget('text') == 'Copied'
             app.show('Connect')
+            app.vars['reduced_motion'].set(False)
+            for delta in (1, -1, 1, -1):
+                app.move_guide(delta)
+                pump(app, .02)
+            pump(app, .25)
+            assert app.step_job is None
+            assert app.stage_title.cget('fg') == '#17223a'
+            app.vars['reduced_motion'].set(True)
+            app.move_guide(-1)
+            assert app.step_job is None
             app.toggle()
             pump(app, 6, lambda: app.receiver.process is None)
-            assert app.status.get() == 'Not sharing'
+            assert app.status.get() == 'Not connected'
         # USB smoke tests use simulated results; they never request trust on a real phone.
         with patch.object(UsbAssistant, 'scan', return_value=UsbState('trust', 'Tap Trust on your iPhone', 'Approve on the phone.')):
             app.choose_method('usb')

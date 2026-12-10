@@ -1,5 +1,8 @@
 from pathlib import Path
 import queue
+import shutil
+import subprocess
+import os
 import sys
 import tempfile
 import time
@@ -10,9 +13,19 @@ from asc.backend import Receiver, Settings, load_settings, save_settings
 
 class SettingsTests(unittest.TestCase):
     @patch('asc.backend.shutil.which', return_value='/usr/bin/uxplay')
+    @patch('sys.platform', 'linux')
     def test_default_command(self, _):
         self.assertEqual(Settings().command(), ['/usr/bin/uxplay', '-n', 'ASC', '-s',
-                                               '1920x1080', '-fps', '60', '-pin'])
+                                               '1920x1080', '-fps', '60', '-pin', '-avdec', '-vs', 'ximagesink'])
+
+    @patch('asc.backend.shutil.which', return_value='/usr/bin/uxplay')
+    def test_fixed_code_validation(self, _):
+        command = Settings().command(pairing_pin='1234')
+        self.assertEqual(command[command.index('-pin')+1], '1234')
+        for value in ('0000', '12', 'abcd', '12345', 1234):
+            with self.assertRaises(ValueError):
+                Settings().command(pairing_pin=value)
+        self.assertNotIn('-pin', Settings(pin=False).command())
 
     @patch('asc.backend.shutil.which', return_value='/tmp/engine with spaces')
     def test_no_shell_splitting_and_switches(self, _):
@@ -87,6 +100,32 @@ class ProcessTests(unittest.TestCase):
             self.events_until_exit(receiver)
             receiver.acknowledge_exit()
             self.assertFalse(receiver.running)
+
+    @unittest.skipUnless(os.name == 'posix' and shutil.which('cc'), 'Requires POSIX and C compiler')
+    def test_native_output_arrives_before_process_exit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source, binary = Path(tmp)/'receiver.c', Path(tmp)/'receiver'
+            source.write_text('#include <stdio.h>\n#include <unistd.h>\nint main(){printf("native ready\\n"); sleep(15); return 0;}')
+            subprocess.run(['cc', str(source), '-o', str(binary)], check=True)
+            receiver = Receiver()
+            try:
+                with patch.object(Settings, 'command', return_value=[str(binary)]):
+                    receiver.start(Settings())
+                deadline = time.monotonic()+3
+                found = False
+                while time.monotonic() < deadline:
+                    event = receiver.events.get(timeout=3)
+                    if event == ('log', 'native ready'):
+                        found = True
+                        break
+                self.assertTrue(found)
+                self.assertTrue(receiver.running)
+                self.assertRegex(receiver.pairing_pin, r'^[0-9]{4}$')
+            finally:
+                receiver.stop()
+                self.events_until_exit(receiver)
+                receiver.acknowledge_exit()
+                self.assertIsNone(receiver.pairing_pin)
 
     def test_spawn_error_leaves_receiver_idle(self):
         receiver = Receiver()

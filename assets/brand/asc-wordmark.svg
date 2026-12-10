@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 80" role="img" aria-label="ASC. Screen mirroring, simply.">
   <g transform="translate(8 8)">
-    <rect width="64" height="64" rx="16" fill="#eaf4ef"/>
-    <g fill="none" stroke="#167660" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M17 38V17h21"/><path d="M26 47h21V26"/></g>
-    <circle cx="32" cy="32" r="4" fill="#167660"/>
+    <rect width="64" height="64" rx="16" fill="#edf1ff"/>
+    <g fill="none" stroke="#365cde" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M17 38V17h21"/><path d="M26 47h21V26"/></g>
+    <rect x="27" y="27" width="10" height="10" rx="2" transform="rotate(-12 32 32)" fill="#365cde"/><path d="m30 34 4-4" stroke="white" stroke-width="1.5" stroke-linecap="round"/>
   </g>
-  <text x="88" y="44" font-family="DejaVu Sans, sans-serif" font-size="32" font-weight="700" fill="#1c2c33">ASC</text>
+  <text x="88" y="44" font-family="DejaVu Sans, sans-serif" font-size="32" font-weight="700" fill="#17223a">ASC</text>
   <text x="89" y="65" font-family="DejaVu Sans, sans-serif" font-size="12" fill="#65747b">Screen mirroring, simply.</text>
 </svg>

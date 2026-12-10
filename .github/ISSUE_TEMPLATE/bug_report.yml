@@ -1,0 +1,23 @@
+name: Connection or app problem
+description: Help us reproduce a problem with ASC.
+body:
+  - type: input
+    id: version
+    attributes:
+      label: ASC version
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Computer OS and version
+      placeholder: Ubuntu 24.04, Windows 11, macOS...
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: What happened?
+      description: Include iPhone/iOS version, what you expected, and steps to repeat it. Remove pairing codes and device identifiers from logs before attaching them.
+    validations:
+      required: true
