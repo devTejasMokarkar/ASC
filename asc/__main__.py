@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 ASC contributors
+import argparse
+import sys
+from .backend import load_settings
+
+
+def main():
+    parser = argparse.ArgumentParser(description='ASC • iPhone & iPad desktop mirroring')
+    parser.add_argument('--check', action='store_true', help='check the engine without opening the GUI')
+    args = parser.parse_args()
+    if args.check:
+        settings, warning = load_settings()
+        if warning:
+            print(warning)
+        try:
+            print('UxPlay:', settings.executable())
+            return 0
+        except FileNotFoundError as exc:
+            print(str(exc))
+            return 1
+    try:
+        from .app import App
+        App().mainloop()
+    except (ImportError, RuntimeError) as exc:
+        print(f'ASC could not open: {exc}', file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
