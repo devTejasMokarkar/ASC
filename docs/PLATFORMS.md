@@ -1,13 +1,13 @@
 # Platform support
 
-ASC 0.6.0 is a public preview. Linux is the only platform with a manually confirmed iPhone video session on the development computer. Windows/macOS code paths and CI configuration are included; this does not establish native device validation or an end-user installer for those platforms.
+ASC 0.6.0 is a public preview. Linux is the only platform with a manually confirmed iPhone video session on the development computer. Windows/macOS code paths and native CI checks are included; this does not establish native device validation or an end-user installer for those platforms.
 
 | Computer | Distribution | Receiver/output | Validation |
 |---|---|---|---|
 | Ubuntu/Debian Linux | .deb package; source | System UxPlay and GStreamer; X11 compatibility mode or Wayland output | Prior manual iPhone video confirmation on development Linux/X11; current automated UI/process tests |
 | Other Linux | Source | Distribution UxPlay/GStreamer | Not device-tested |
-| Windows 10/11 | Experimental source; Python 3.10+ with Tk | UxPlay built in MSYS2 UCRT64/MINGW64; native Direct3D output | Platform unit paths tested on Linux by simulation; native CI configured, execution status visible on GitHub |
-| macOS | Experimental source; Python 3.10+ with Tk | Native UxPlay/GStreamer; automatic output or osxvideosink | Platform unit paths tested on Linux by simulation; native CI configured, execution status visible on GitHub |
+| Windows 10/11 | Experimental source; Python 3.10+ with Tk | UxPlay built in MSYS2 UCRT64/MINGW64; native Direct3D output | Unit tests passed on native GitHub runners with Python 3.10 and 3.12; real iPhone validation pending |
+| macOS | Experimental source; Python 3.10+ with Tk | Native UxPlay/GStreamer; automatic output or osxvideosink | Unit tests passed on native GitHub runners with Python 3.10 and 3.12; real iPhone validation pending |
 
 ## Windows source preview
 
@@ -28,3 +28,5 @@ Future bundled runtimes can use `runtime/bin/uxplay[.exe]`, `runtime/lib/gstream
 ## Before a stable all-platform announcement
 
 Native build/install, network discovery, pairing, video, sound, rotation, stop/reconnect, and upgrade tests must pass on each target OS/architecture. Signing and native installers remain release work. CI unit success must not be reported as successful phone mirroring.
+
+CI evidence for the public-preview code: [all seven jobs passed](https://github.com/devTejasMokarkar/ASC/actions/runs/48526948327), including native unit tests on Linux/Windows/macOS and Linux UI/package checks. This is not a native phone-stream validation report.
