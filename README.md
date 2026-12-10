@@ -2,6 +2,8 @@
 
 **Screen mirroring, simply.**
 
+[Website](https://asc-screen-mirroring.wanderingfable4.chatgpt.site/) · [Downloads](https://asc-screen-mirroring.wanderingfable4.chatgpt.site/download/) · [Questions](https://asc-screen-mirroring.wanderingfable4.chatgpt.site/faq/)
+
 A free, open-source desktop companion for mirroring an iPhone or iPad to your computer. ASC has no account, ads, subscription, app telemetry, watermark, or artificial time limit. Version 0.6 is a Linux preview.
 
 ![ASC Connect](screenshots/asc-connect.png)
