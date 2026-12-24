@@ -12,7 +12,8 @@ from tkinter import filedialog, messagebox, ttk
 import webbrowser
 from . import __version__
 from .backend import Receiver, Settings, load_settings, save_settings
-from .diagnostics import check_system
+from .dependencies import plan_steps, run_steps
+from .diagnostics import Check, check_system
 from .widgets import SoftButton, Switch, blend
 from .usb import UsbAssistant, UsbState
 from .platforms import platform_name, setup_command, usb_setup_command
@@ -45,6 +46,9 @@ class App(tk.Tk):
         self.diagnostic_events = queue.Queue()
         self.diagnostics = []
         self.checking = False
+        self.install_events = queue.Queue()
+        self.installing = False
+        self.install_progress = ''
         self.closing = False
         self.page = 'Connect'
         self.nav = {}
@@ -494,6 +498,17 @@ class App(tk.Tk):
         if self.usb_assistant:
             self.link(actions, 'Stop search', self.stop_usb).pack(side='left', padx=8)
         if self.usb_state.code == 'unavailable':
+            usb_steps = plan_steps([Check('USB trust tools', 'action', '')])
+            if usb_steps or self.installing:
+                install_row = tk.Frame(panel, bg=SURFACE)
+                install_row.pack(anchor='w', padx=20, pady=(0, 6))
+                install_button = self.button(
+                    install_row, 'Installing…' if self.installing else 'Install now',
+                    lambda: self.install_dependencies([Check('USB trust tools', 'action', '')]), primary=True)
+                install_button.pack(side='left')
+                install_button.configure(state='disabled' if self.installing else 'normal')
+                if self.installing:
+                    self.label(install_row, self.install_progress, 9, MUTED).pack(side='left', padx=12)
             self.link(panel, 'Copy USB install command', self.copy_usb_install).pack(anchor='w', padx=17, pady=(0, 10))
         if self.usb_state.code == 'paired':
             self.button(panel, 'Use Wi-Fi', self.continue_wifi, True).pack(anchor='w', padx=24, pady=(0, 16))
@@ -690,8 +705,18 @@ class App(tk.Tk):
         command.insert('1.0', INSTALL)
         command.configure(state='disabled')
         command.pack(fill='x', pady=(9, 4))
+        install_steps = plan_steps(self.diagnostics)
+        if install_steps or self.installing:
+            install_row = tk.Frame(self.content, bg=BG)
+            install_row.pack(fill='x', pady=(4, 0))
+            install_button = self.button(install_row, 'Installing…' if self.installing else 'Install now',
+                                         lambda: self.install_dependencies(self.diagnostics), primary=True)
+            install_button.pack(side='left')
+            install_button.configure(state='disabled' if self.installing else 'normal')
+            if self.installing:
+                self.label(install_row, self.install_progress, 9, MUTED).pack(side='left', padx=12)
         actions = tk.Frame(self.content, bg=BG)
-        actions.pack(fill='x')
+        actions.pack(fill='x', pady=(10, 0))
         self.link(actions, 'Copy command', self.copy_install).pack(side='left')
         self.link(actions, 'Connection log', lambda: self.show('Console')).pack(side='left', padx=10)
         self.link(actions, 'More help ↗', lambda: webbrowser.open('https://github.com/FDH2/UxPlay#readme')).pack(side='left')
@@ -721,6 +746,19 @@ class App(tk.Tk):
             except Exception as exc:
                 self.diagnostic_events.put(('error', str(exc)))
         threading.Thread(target=worker, daemon=True).start()
+
+    def install_dependencies(self, checks):
+        if self.installing:
+            self.toast('Already installing — please wait')
+            return
+        steps = plan_steps(checks)
+        if not steps:
+            self.toast('No automatic install available here')
+            return
+        self.installing = True
+        self.install_progress = f'Step 1 of {len(steps)}: {steps[0].description}'
+        self.show(self.page, animate=False)
+        threading.Thread(target=run_steps, args=(steps, self.install_events), daemon=True).start()
 
     def browse(self):
         path = filedialog.askopenfilename(parent=self, title='Choose the UxPlay executable')
@@ -840,6 +878,27 @@ class App(tk.Tk):
                 self.toast(f'Check failed: {result}')
         except queue.Empty:
             pass
+        for _ in range(200):
+            try:
+                kind, value = self.install_events.get_nowait()
+            except queue.Empty:
+                break
+            if kind == 'progress':
+                self.install_progress = value
+                self.log(value)
+            elif kind == 'log':
+                self.log(value)
+            elif kind == 'done':
+                self.installing = False
+                self.install_progress = ''
+                self.toast('Install finished')
+                self.run_checks()
+                self.show(self.page, animate=False)
+            elif kind == 'error':
+                self.installing = False
+                self.install_progress = ''
+                self.toast(f'Install failed: {value}')
+                self.show(self.page, animate=False)
         if self.closing and self.receiver.process is None:
             self.destroy()
             return

@@ -1,0 +1,5 @@
+{
+  "_comment": "Published ASC runtime bundles (UxPlay + GStreamer) for OSes with no package manager that carries them. Each entry needs a real https url and the sha256 of that exact file before asc.dependencies will offer it as an automatic install step. Filled in once the CI job that builds these bundles exists and has published a release asset.",
+  "windows": null,
+  "macos": null
+}

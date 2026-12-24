@@ -6,15 +6,15 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from asc.dependencies import APT_PACKAGES  # noqa: E402  (after sys.path setup)
+
 PACKAGE = 'asc-screenmirror'
-DEPENDENCIES = (
-    'python3 (>= 3.10)', 'python3-tk', 'uxplay', 'gstreamer1.0-tools',
-    'gstreamer1.0-libav', 'gstreamer1.0-plugins-base', 'gstreamer1.0-plugins-good',
-    'gstreamer1.0-plugins-bad', 'avahi-daemon', 'libimobiledevice-utils', 'usbmuxd',
-)
+DEPENDENCIES = ('python3 (>= 3.10)', 'python3-tk', *APT_PACKAGES)
 
 
 def version():
