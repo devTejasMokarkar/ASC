@@ -26,3 +26,10 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(profile_for(present),'Present')
         self.assertEqual(present.fps,'30')
         with self.assertRaises(ValueError):apply_profile(Settings(),'Ultra zero latency')
+
+    @patch('asc.platforms.shutil.which', return_value='/engine')
+    def test_ultra_profile_is_lower_resolution_and_low_latency(self, _):
+        ultra = apply_profile(Settings(), 'Ultra')
+        self.assertEqual((ultra.resolution, ultra.fps, ultra.low_latency), ('960x540', '60', True))
+        self.assertEqual(ultra.command()[-2:], ['-vsync', 'no'])
+        self.assertEqual(profile_for(ultra), 'Ultra')

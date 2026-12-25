@@ -24,12 +24,20 @@ def runtime_root():
     return Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parents[1]))/'runtime'
 
 
+def icon_path(suffix):
+    """Path to packaging/assets/icon.<suffix>, from source or a frozen build."""
+    base = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parents[1]))
+    return base/'packaging'/'assets'/f'icon.{suffix}'
+
+
 def find_engine(custom=''):
     override = custom.strip() or os.environ.get('ASC_ENGINE', '').strip()
     if override:
         found = shutil.which(override)
         if found:
             return found
+        if Path(override).is_file():
+            raise FileNotFoundError('The selected UxPlay file exists but is not executable. Run chmod +x on it, then try again.')
         raise FileNotFoundError('The selected UxPlay file was not found. Choose its location in Settings.')
     executable = 'uxplay.exe' if sys.platform == 'win32' else 'uxplay'
     bundled = runtime_root()/'bin'/executable

@@ -36,7 +36,11 @@ class SettingsTests(unittest.TestCase):
         self.assertNotIn('-pin', cmd)
 
     @patch('asc.backend.shutil.which', return_value=None)
+    @patch('sys.platform', 'linux')
     def test_missing_engine(self, _):
+        # Forced to 'linux' so find_engine()'s hardcoded Windows/macOS fallback
+        # locations (which bypass this mock) can't find a real engine some dev
+        # machine happens to have installed at one of those exact paths.
         with self.assertRaises(FileNotFoundError):
             Settings().command()
 

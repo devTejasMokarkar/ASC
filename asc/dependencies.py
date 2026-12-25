@@ -14,7 +14,7 @@ background or silent install. Other Linux package managers (dnf, pacman,
 path for those, same as before this module existed.
 """
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Callable
 import hashlib
 import json
@@ -116,7 +116,7 @@ def fetch_runtime_bundle(url, sha256, destination, on_output=lambda _line: None)
         on_output('Extracting runtime files…')
         with zipfile.ZipFile(temp_path) as archive:
             for member in archive.namelist():
-                if member.startswith('/') or '..' in Path(member).parts:
+                if member.startswith('/') or '..' in Path(member).parts or PureWindowsPath(member).is_absolute():
                     raise RuntimeError('Runtime bundle contained an unsafe path.')
             archive.extractall(destination)
     finally:
@@ -167,5 +167,5 @@ def run_steps(steps, events):
             events.put(('progress', f'Step {index} of {len(steps)}: {step.description}'))
             step.run(lambda line: events.put(('log', line)))
         events.put(('done', None))
-    except (RuntimeError, OSError, ValueError) as exc:
-        events.put(('error', str(exc)))
+    except Exception as exc:  # noqa: BLE001 - any failure must still reach the UI queue
+        events.put(('error', str(exc) or exc.__class__.__name__))

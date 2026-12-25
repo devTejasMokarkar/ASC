@@ -26,14 +26,14 @@ class Settings:
     low_latency: bool = False
     engine: str = ''
     reduced_motion: bool = False
-    auto_prepare: bool = False
+    auto_prepare: bool = True
     compatibility_video: bool = field(default_factory=lambda: sys.platform.startswith('linux'))
 
     def validate(self):
         if not isinstance(self.name, str) or not self.name.strip() or len(self.name) > 48 or any(ord(c) < 32 for c in self.name):
             raise ValueError('Receiver name must contain 1–48 printable characters.')
-        if self.resolution not in ('1280x720', '1920x1080'):
-            raise ValueError('Choose 720p or 1080p.')
+        if self.resolution not in ('960x540', '1280x720', '1920x1080'):
+            raise ValueError('Choose 540p, 720p, or 1080p.')
         if self.fps not in ('30', '60'):
             raise ValueError('Choose 30 or 60 fps.')
         for field in ('audio', 'pin', 'low_latency', 'reduced_motion', 'auto_prepare', 'compatibility_video'):

@@ -4,6 +4,8 @@
 import time
 import tkinter as tk
 
+from .theme import ACCENT, DISABLED_FILL, DISABLED_TEXT, SWITCH_OFF
+
 
 def blend(start, end, fraction):
     a = tuple(int(start[i:i + 2], 16) for i in (1, 3, 5))
@@ -72,10 +74,10 @@ class SoftButton(tk.Canvas):
         self.create_polygon(x+r,y,right-r,y,right,y,right,y+r,right,bottom-r,right,bottom,
                             right-r,bottom,x+r,bottom,x,bottom,x,bottom-r,x,y+r,x,y,
                             smooth=True, splinesteps=18,
-                            fill=(self.base if self.base == super().cget('bg') else '#e1e5ef') if self.state == 'disabled' else self.face,
-                            outline='#365cde' if self.focus_get() == self else '', width=2)
+                            fill=(self.base if self.base == super().cget('bg') else DISABLED_FILL) if self.state == 'disabled' else self.face,
+                            outline=ACCENT if self.focus_get() == self else '', width=2)
         self.create_text(w/2, h/2+int(self.pressed), text=self.text, font=self.font_spec,
-                         fill='#849196' if self.state == 'disabled' else self.foreground)
+                         fill=DISABLED_TEXT if self.state == 'disabled' else self.foreground)
 
     def press(self, _):
         if self.state != 'disabled':
@@ -160,12 +162,12 @@ class Switch(tk.Canvas):
 
     def draw(self):
         self.delete('all')
-        color = blend('#d9dfe2', '#365cde', self.position)
+        color = blend(SWITCH_OFF, ACCENT, self.position)
         self.create_line(13, 13, 29, 13, width=22, fill=color, capstyle='round')
         x = 5 + 16 * self.position
         self.create_oval(x, 5, x+16, 21, fill='white', outline='white')
         if self.focus_get() == self:
-            self.create_rectangle(1, 1, 41, 25, outline='#365cde')
+            self.create_rectangle(1, 1, 41, 25, outline=ACCENT)
 
     def animate(self, *_):
         if self.job:

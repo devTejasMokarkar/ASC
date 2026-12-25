@@ -139,6 +139,24 @@ class RunStepsTests(unittest.TestCase):
                 break
         self.assertEqual(kinds_and_values[-1], ('error', 'apt-get exited with code 1.'))
 
+    def test_an_unanticipated_exception_type_still_reports_error(self):
+        # Regression: run_steps used to only catch (RuntimeError, OSError,
+        # ValueError), so any other exception (e.g. zipfile.BadZipFile from a
+        # real install step) killed the thread without ever reaching the
+        # events queue, leaving the UI's "Installing…" button stuck forever.
+        def boom(_on_output):
+            raise zipfile.BadZipFile('not a zip file')
+
+        events = queue.Queue()
+        run_steps([InstallStep('bad', boom)], events)
+        collected = []
+        while True:
+            try:
+                collected.append(events.get_nowait())
+            except queue.Empty:
+                break
+        self.assertEqual(collected[-1], ('error', 'not a zip file'))
+
 
 class FetchRuntimeBundleTests(unittest.TestCase):
     def test_downloads_verifies_and_extracts(self):
@@ -166,6 +184,19 @@ class FetchRuntimeBundleTests(unittest.TestCase):
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, 'w') as archive:
             archive.writestr('../evil', b'nope')
+        data = buffer.getvalue()
+        digest = hashlib.sha256(data).hexdigest()
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch('asc.dependencies.urllib.request.urlopen', return_value=FakeResponse(data)):
+                with self.assertRaises(RuntimeError):
+                    fetch_runtime_bundle('https://example.invalid/bundle.zip', digest, Path(tmp))
+
+    def test_rejects_windows_absolute_path_entries(self):
+        # Regression: the zip-slip guard only rejected '..' segments and a
+        # leading '/', not a Windows drive-letter absolute path.
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, 'w') as archive:
+            archive.writestr('C:/evil', b'nope')
         data = buffer.getvalue()
         digest = hashlib.sha256(data).hexdigest()
         with tempfile.TemporaryDirectory() as tmp:

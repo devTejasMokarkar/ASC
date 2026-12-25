@@ -34,6 +34,17 @@ class PlatformTests(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 find_engine('/missing/custom-engine')
 
+    def test_existing_but_non_executable_engine_reports_the_real_problem(self):
+        # Regression: a real file that just isn't +x made shutil.which()
+        # return None (its own X_OK check fails), which was misreported as
+        # "not found" instead of "found, but not executable".
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'uxplay'
+            path.write_text('not actually executable')
+            with patch('asc.platforms.shutil.which', return_value=None):
+                with self.assertRaisesRegex(FileNotFoundError, 'not executable'):
+                    find_engine(str(path))
+
     def test_runtime_environment_keeps_host_path(self):
         with patch.dict(os.environ, {'PATH':'original-path'}):
             environment = receiver_environment('/my/runtime/bin/uxplay')

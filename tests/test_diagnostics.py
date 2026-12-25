@@ -7,7 +7,9 @@ from asc.diagnostics import check_system
 
 class DiagnosticTests(unittest.TestCase):
     def test_missing_engine_is_actionable_and_media_is_unknown(self):
-        with patch('asc.backend.shutil.which', return_value=None):
+        # 'linux' avoids find_engine()'s hardcoded Windows/macOS fallback
+        # locations, which bypass the shutil.which mock below.
+        with patch('asc.backend.shutil.which', return_value=None), patch('sys.platform', 'linux'):
             checks = check_system(Settings(compatibility_video=True))
         self.assertEqual(checks[0].state, 'action')
         self.assertEqual(checks[1].state, 'unknown')
