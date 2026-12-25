@@ -16,7 +16,11 @@ Write-Host "Looking up the latest ASC release..."
 try {
     $release = Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest"
 } catch {
-    Write-Error "Could not reach GitHub releases for $repo. Check your internet connection and try again."
+    if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) {
+        Write-Error "No ASC release is published yet for $repo. See packaging/INSTALL_WINDOWS.md for the source/build-it-yourself path."
+    } else {
+        Write-Error "Could not reach GitHub releases for $repo. Check your internet connection and try again."
+    }
     exit 1
 }
 
