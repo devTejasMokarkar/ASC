@@ -15,6 +15,7 @@ from . import __version__
 from .backend import Receiver, Settings, load_settings, save_settings
 from .dependencies import plan_steps, run_steps
 from .diagnostics import Check, check_system
+from .errors import report_crash
 from .widgets import SoftButton, Switch, blend
 from .usb import UsbAssistant, UsbState
 from .platforms import find_engine, icon_path, platform_name, setup_command, usb_setup_command
@@ -921,6 +922,12 @@ class App(tk.Tk):
                     state = UsbState('error', 'USB check could not finish', 'Check your cable and USB support, then try again.')
                 self.usb_events.put((generation, state))
             threading.Thread(target=worker, daemon=True).start()
+
+    def on_callback_exception(self, exc_type, exc_value, exc_tb):
+        # Tkinter's default hook just prints to stderr, which a windowed
+        # frozen build has none of - any button/timer callback that raises
+        # would otherwise fail completely silently.
+        report_crash(exc_value, 'ASC ran into a problem')
 
     def close(self):
         self.closing = True

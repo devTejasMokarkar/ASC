@@ -4,6 +4,7 @@ import argparse
 import os
 import sys
 from .backend import load_settings
+from .errors import report_crash
 
 
 def main():
@@ -30,8 +31,8 @@ def main():
     try:
         from .app import App
         App().mainloop()
-    except (ImportError, RuntimeError) as exc:
-        print(f'ASC could not open: {exc}', file=sys.stderr)
+    except Exception as exc:
+        report_crash(exc, 'ASC could not open')
         return 1
     return 0
 
